@@ -5,15 +5,23 @@ requires-python = ">=3.14"
 dependencies = ["pyinfra==3.11.2"]
 
 [dependency-groups]
-dev = ["pyright>=1.1.414", "pytest>=9.2.0"]
+dev = [
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+# FastAPI's TestClient (needs httpx) raises this on import; hide it in test output
+filterwarnings = ["ignore::starlette.exceptions.StarletteDeprecationWarning:fastapi.testclient"]
 
 [tool.pyright]
 venvPath = "."
 venv = ".venv"
+exclude = ["docs/kb"]
 # pyinfra's operation stubs predate StringCommand and re-exports it from pyinfra.api;
 # settings attributes are injected from <agent>/variants/ at runtime.
 reportPrivateImportUsage = "warning"
