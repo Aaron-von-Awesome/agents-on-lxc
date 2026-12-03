@@ -47,7 +47,7 @@ How the defaults were read: the release binary, the minimal `config.toml` this d
 |---|---|
 | sqlite memory (`brain.db`), user messages saved automatically | on |
 | Cleanup: archive after 7 days, purge after 30 | on |
-| Keyword search; no embedding model | on |
+| Hybrid keyword + vector search via the local fastembed server (`zeroclaw-embedder.service`) | on |
 | Up to 5 memories added to each turn, plus `MEMORY_SNAPSHOT.md` | on |
 | Fact extraction, response cache, knowledge graph, learning procedures from SOPs (step-by-step workflows) | off |
 
@@ -82,6 +82,7 @@ How the defaults were read: the release binary, the minimal `config.toml` this d
 - **Agent tools:** DuckDuckGo search, `web_fetch` and `http_request` to any domain, and weather from wttr.in.
 - **LLM calls:** only the llama.cpp provider. No telemetry found, though not every crate was audited for it.
 - **Hardware and peripherals:** not in the release binary.
+- **Embedder (deploy time only):** the deploy fetches the uv installer from `astral.sh`, which pulls the uv binary from Astral's release host or `github.com`. `uv sync` then downloads a uv-managed Python 3.14 from `releases.astral.sh` (uv 0.13 lists `github.com` as the other source) only if the image has none. It always downloads the sidecar's packages (fastembed, FastAPI, uvicorn, onnxruntime) from PyPI (`pypi.org`, `files.pythonhosted.org`). The prewarm step downloads the embedding model through fastembed from Hugging Face (`Qdrant/bge-small-en-v1.5-onnx-Q` for the default model). A cached model loads offline: fastembed tries the cache with `local_files_only=True` first (`fastembed/common/model_management.py::download_model`). Once installed, embedding runs on loopback with no outbound calls, unless the model cache in `~/.local/share/zeroclaw-embedder/models` is deleted; the next request then downloads the model again.
 
 ## What "function and learn" depends on
 
@@ -99,6 +100,7 @@ How the defaults were read: the release binary, the minimal `config.toml` this d
 
 - The channel, cron, heartbeat and SOP pages were not read in depth.
 - Which tools sit behind the remaining "–" risk entries is unconfirmed.
+- Embedder: not yet run live. Not confirmed: that onnxruntime has Python 3.14 wheels for the container's CPU, and which host the uv installer script fetches the binary from.
 
 # Proposed hardened minimum
 
@@ -129,8 +131,13 @@ Config paths come from `crates/zeroclaw-config/src/schema.rs` (`#[prefix]` attri
 | `MEMORY_HYGIENE` | `True` | `memory.hygiene_enabled` | Runs the archive and purge below |
 | `MEMORY_ARCHIVE_AFTER_DAYS` | `7` | `memory.archive_after_days` | Same as the default |
 | `MEMORY_PURGE_AFTER_DAYS` | `30` | `memory.purge_after_days` | Same as the default |
-| `MEMORY_SEARCH_MODE` | `"hybrid"` | `memory.search_mode` | Keyword-only while there is no embedder; picks up an embedder later without a second change |
-| `MEMORY_EMBEDDING_PROVIDER` | `"none"` | `memory.embedding_provider` | No embedding model, no extra network calls |
+| `MEMORY_SEARCH_MODE` | `"hybrid"` | `memory.search_mode` | Hybrid keyword + vector search |
+| `MEMORY_EMBEDDING_PROVIDER` | `"custom:http://127.0.0.1:8081"` | `memory.embedding_provider` | Local fastembed sidecar. The deploy installs it only when this points at `127.0.0.1` or `localhost` with an explicit port, and serves it on that port. Any other value (`"none"`, a remote URL) skips the sidecar |
+| `MEMORY_EMBEDDING_MODEL` | `"BAAI/bge-small-en-v1.5"` | `memory.embedding_model` | Also passed to the sidecar as `EMBED_MODEL`; it rejects any other model name. Must be a fastembed model |
+| `MEMORY_EMBEDDING_DIMENSIONS` | `384` | `memory.embedding_dimensions` | bge-small-en-v1.5 output size. The deploy's prewarm and endpoint check assert it |
+| `MEMORY_EMBEDDING_QUERY_PREFIX` | `"Represent this sentence for searching relevant passages: "` | `memory.embedding_query_prefix` | bge query instruction; ZeroClaw prepends it to recall queries only, never to stored text |
+| `MEMORY_MIN_RELEVANCE_SCORE` | `0.4` | `memory.min_relevance_score` | Recall score floor, effectively a cosine floor (hybrid scoring renormalizes weights; the top keyword hit always scores 1.0). ZeroClaw's default, unmeasured against bge scores — tune from `memory_recall`'s score fields once memories exist |
+| `MEMORY_AUTO_REINDEX` | `True` | `memory.auto_reindex_on_identity_change` | Re-embeds memories when the embedding identity changes |
 | `MEMORY_SNAPSHOT` | `True` | `memory.snapshot_enabled` | **Turned on** (default off). Exports core memories to `MEMORY_SNAPSHOT.md` |
 | `MEMORY_SNAPSHOT_ON_HYGIENE` | `True` | `memory.snapshot_on_hygiene` | **Turned on** (default off). Exports core memories during each hygiene pass |
 | `MEMORY_EXTRACT_FACTS` | `True` | `memory.consolidation_extract_facts` | **Turned on** (default off). The model pulls facts out of conversations into core memories. Needs the sqlite backend |
@@ -179,11 +186,14 @@ New lines for `_settings(s)` in `zeroclaw/helpers.py`:
 - **Approvals with no human present** are refused. `file_write` and `file_edit` are in `AUTO_APPROVE`, so a headless deploy can write in its workspace without a human; `workspace_only` still applies. `memory_forget` and `web_fetch` still ask.
 - **Memory cleanup** (archive 7 days, purge 30) does not need the scheduler. It runs when the memory store opens, at most every 12 hours (`crates/zeroclaw-memory/src/hygiene.rs`), and the snapshot export runs with it. A daemon that runs for days without a restart may clean up less often; not checked.
 - **`config set` spelling** of each path is unverified until the live run, the same as the existing settings.
+- **Embedder installs run unpinned code.** `curl https://astral.sh/uv/install.sh | sh` runs the latest installer as `SSH_USER`, with no checksum. The sidecar's `pyproject.toml` uses `>=` bounds; the first `uv sync` writes a `uv.lock` in `~/.local/share/zeroclaw-embedder` and later deploys reuse it, so versions change only when the uploaded `pyproject.toml` changes.
+- **Embedder deploy needs the internet.** Without it, `Install uv`, `Sync embedder environment` or the prewarm step fails and the deploy stops (see the README's internet section).
+- **Embedder failures are quiet at runtime.** If the sidecar is down or its model is missing, ZeroClaw stores rows without vectors and recalls by keyword only, with just a log warning (`crates/zeroclaw-memory/src/sqlite.rs:407`). `zeroclaw memory reindex` fills the gaps afterwards.
 - **Skill creation with a small local model** may write poor skills. `skills.skill_creation.max_skills` caps the count; the oldest is evicted first.
 
 # Implemented
 
-`zeroclaw/defaults.py` now sets every value above explicitly (42 `config set`
+`zeroclaw/defaults.py` now sets every value above explicitly (45 `config set`
 rows, `zeroclaw/helpers.py::_settings`). Deviations from this proposal:
 
 - Sandbox: `risk_profiles.main.sandbox_enabled = true`,
@@ -195,10 +205,24 @@ rows, `zeroclaw/helpers.py::_settings`). Deviations from this proposal:
   `sop.procedural_memory_enabled = true`, and `knowledge` plus the six `sop_*`
   tools are in both `tools.optional` and
   `risk_profiles.main.allowed_tools`.
-- `memory.search_mode = "hybrid"` (explicit). With
-  `memory.embedding_provider = "none"` there is no embedder, so recall is
-  keyword-only; `hybrid` is kept so a later embedding provider is picked up
-  without a second change.
+- `memory.search_mode = "hybrid"` (explicit). Recall is hybrid keyword +
+  vector via the loopback fastembed sidecar. ZeroClaw has no query-prefix
+  setting, so queries are embedded without bge's search instruction.
+  `zeroclaw memory reindex` is the manual fallback if auto-reindex has not run.
+- Embedder sidecar (`zeroclaw/embedder/server.py`, OpenAI-shaped
+  `/v1/embeddings` over fastembed/ONNX): the deploy installs uv, uploads the
+  server to `~/.local/share/zeroclaw-embedder`, runs `uv sync`, prewarms the
+  model and runs it as the user unit `zeroclaw-embedder.service`, bound to
+  `127.0.0.1`. Model and port come from `MEMORY_EMBEDDING_MODEL` and
+  `MEMORY_EMBEDDING_PROVIDER` (`embedder_port`, `embedder_unit_text`). These
+  steps run only when the provider is `127.0.0.1` or `localhost` with a port;
+  a variant that sets `"none"` or a remote URL gets no sidecar, but one
+  already installed keeps running. The model is cached in
+  `~/.local/share/zeroclaw-embedder/models` (`FASTEMBED_CACHE_PATH`), not
+  fastembed's default `/tmp`, so it survives a reboot. The service restarts
+  only when the server, its `pyproject.toml` or the unit changes. If the
+  sidecar is down, ZeroClaw stores rows without vectors and recalls by
+  keyword only.
 - `memory_export` / `memory_purge` stay off.
 - `git_operations` is in `ALLOWED_TOOLS` (the proposal left it out for its
   network access). Git commands that write follow the per-agent sandbox, so

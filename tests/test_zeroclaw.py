@@ -96,7 +96,12 @@ def test_config_toml_round_trips():
         "archive_after_days": 7,
         "purge_after_days": 30,
         "search_mode": "hybrid",
-        "embedding_provider": "none",
+        "embedding_provider": "custom:http://127.0.0.1:8081",
+        "embedding_model": "BAAI/bge-small-en-v1.5",
+        "embedding_dimensions": 384,
+        "embedding_query_prefix": "Represent this sentence for searching relevant passages: ",
+        "min_relevance_score": 0.4,
+        "auto_reindex_on_identity_change": True,
         "snapshot_enabled": True,
         "snapshot_on_hygiene": True,
         "consolidation_extract_facts": True,
@@ -110,6 +115,7 @@ def test_config_set_settings_has_no_key_and_binds_loopback():
     pairs = zc.config_set_settings(ns())
     d = dict(pairs)
     assert d["gateway.host"] == "127.0.0.1" and d["gateway.port"] == "42617"
+    assert d["memory.embedding_provider"] == "custom:http://127.0.0.1:8081"
     assert d["risk_profiles.main.allowed_commands"] == '["uname"]'
     assert d["risk_profiles.main.sandbox_enabled"] == "true"
     assert d["risk_profiles.main.sandbox_backend"] == "docker"
@@ -193,8 +199,41 @@ def test_set_api_key_command_fails_clearly_when_table_missing(tmp_path):
     cfg.write_text(text)
     keyfile.write_text("new-key")
     cmd = zc.set_api_key_command(str(cfg), str(keyfile))
-    r = subprocess.run(["sh", "-c", cmd.get_raw_value()], capture_output=True, text=True)
+    r = subprocess.run(
+        ["sh", "-c", cmd.get_raw_value()], check=False, capture_output=True, text=True
+    )
     assert r.returncode != 0
     assert "not found in" in r.stderr
     assert keyfile.exists()
     assert cfg.read_text() == text
+
+
+def test_embedder_unit_follows_settings_and_binds_loopback_only():
+    text = zc.embedder_unit_text(ns())
+    dir = zc.embedder_dir("ubuntu")
+    assert dir == "/home/ubuntu/.local/share/zeroclaw-embedder"
+    assert f"WorkingDirectory={dir}" in text
+    assert 'Environment="EMBED_MODEL=BAAI/bge-small-en-v1.5"' in text
+    assert f'Environment="FASTEMBED_CACHE_PATH={dir}/models"' in text
+    assert (
+        f"ExecStart={dir}/.venv/bin/uvicorn server:app --host 127.0.0.1 --port 8081"
+        in text
+    )
+    assert "Restart=on-failure" in text
+    assert "0.0.0.0" not in text
+    other = ns(MEMORY_EMBEDDING_PROVIDER="custom:http://127.0.0.1:9000")
+    assert "--port 9000" in zc.embedder_unit_text(other)
+    local = ns(MEMORY_EMBEDDING_PROVIDER="custom:http://localhost:9001")
+    assert zc.embedder_port(local) == 9001
+
+
+def test_embedder_port_requires_explicit_port():
+    with pytest.raises(ValueError):
+        zc.embedder_port(ns(MEMORY_EMBEDDING_PROVIDER="custom:http://127.0.0.1"))
+
+
+@pytest.mark.parametrize(
+    "provider", ["none", "openai", "custom:http://172.24.1.121:8080/v1"]
+)
+def test_embedder_port_is_none_when_not_local(provider):
+    assert zc.embedder_port(ns(MEMORY_EMBEDDING_PROVIDER=provider)) is None

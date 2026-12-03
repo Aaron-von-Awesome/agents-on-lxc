@@ -1,6 +1,7 @@
 """Stage 2: install and configure ZeroClaw in the container. Run on the LXD host."""
 
 import io
+import json
 from hashlib import sha256
 
 from pyinfra import host
@@ -28,6 +29,8 @@ from settings import (
     BASE_URL,
     CONTEXT_LENGTH,
     DASHBOARD_PORT,
+    MEMORY_EMBEDDING_DIMENSIONS,
+    MEMORY_EMBEDDING_MODEL,
     MODEL,
     SANDBOX_BACKEND,
     SSH_USER,
@@ -36,6 +39,9 @@ from settings import (
 from zeroclaw.helpers import (
     apply_settings_commands,
     config_toml,
+    embedder_dir,
+    embedder_port,
+    embedder_unit_text,
     stamp_text,
     workspace_path,
 )
@@ -47,6 +53,9 @@ UNIT = "zeroclaw.service"
 CONFIG = f"{ZC_DIR}/config.toml"
 KEYFILE = f"{ZC_DIR}/.api-key"
 STAMP = f"{ZC_DIR}/.deploy-settings"
+EMBEDDER = embedder_dir(SSH_USER)
+EMBED_UNIT = "zeroclaw-embedder.service"
+EMBED_PORT = embedder_port(settings)
 
 api_key = read_api_key(BASE_URL, MODEL, CONTEXT_LENGTH)
 
@@ -54,7 +63,9 @@ stamp = stamp_text(settings, api_key)
 # The stamp records what was applied and is written only after a
 # successful restart (below), so this compare sees any change that an
 # earlier interrupted run left unapplied.
-needs_apply = host.get_fact(Sha256File, path=STAMP) != sha256(stamp.encode()).hexdigest()
+needs_apply = (
+    host.get_fact(Sha256File, path=STAMP) != sha256(stamp.encode()).hexdigest()
+)
 
 install = None
 if host.get_fact(File, path=ZC) is None:
@@ -114,6 +125,96 @@ files.line(
 
 # Linger starts the user manager at boot, so the gateway runs without a login.
 enable_linger(SSH_USER)
+
+# Runs only when memory.embedding_provider points at it on loopback.
+if EMBED_PORT is not None:
+    # The embedder must be up before ZeroClaw starts with memory.embedding_provider.
+    if host.get_fact(File, path=f"{HOME}/.local/bin/uv") is None:
+        server.shell(
+            name="Install uv",
+            commands=[
+                StringCommand(
+                    "curl -LsSf", QuoteString("https://astral.sh/uv/install.sh"), "| sh"
+                )
+            ],
+        )
+
+    files.directory(name="Create embedder directory", path=EMBEDDER)
+    embedder_files = [
+        files.put(
+            name="Upload embedder server",
+            src="zeroclaw/embedder/server.py",
+            dest=f"{EMBEDDER}/server.py",
+        ),
+        files.put(
+            name="Upload embedder pyproject",
+            src="zeroclaw/embedder/pyproject.toml",
+            dest=f"{EMBEDDER}/pyproject.toml",
+        ),
+        files.put(
+            name="Install embedder service",
+            src=io.StringIO(embedder_unit_text(settings)),
+            dest=f"{HOME}/.config/systemd/user/{EMBED_UNIT}",
+        ),
+    ]
+    server.shell(
+        name="Sync embedder environment",
+        commands=[
+            StringCommand("$HOME/.local/bin/uv sync --project", QuoteString(EMBEDDER))
+        ],
+    )
+    server.shell(
+        name=f"Prewarm embedder model and assert {MEMORY_EMBEDDING_DIMENSIONS} dims",
+        commands=[
+            StringCommand(
+                "env",
+                QuoteString(f"FASTEMBED_CACHE_PATH={EMBEDDER}/models"),
+                "$HOME/.local/bin/uv run --project",
+                QuoteString(EMBEDDER),
+                "python -c",
+                QuoteString(
+                    "from fastembed import TextEmbedding; "
+                    f"assert len(next(iter(TextEmbedding({MEMORY_EMBEDDING_MODEL!r})"
+                    f".embed(['warmup'])))) == {MEMORY_EMBEDDING_DIMENSIONS}"
+                ),
+            )
+        ],
+    )
+    systemd.service(
+        name="Enable and start embedder",
+        service=EMBED_UNIT,
+        running=True,
+        enabled=True,
+        user_mode=True,
+        daemon_reload=True,
+    )
+    server.shell(
+        name="Restart embedder after file change",
+        commands=[StringCommand("systemctl --user restart", QuoteString(EMBED_UNIT))],
+        _if=lambda: any(op.did_change() for op in embedder_files),
+    )
+    server.shell(
+        name="Check embedder endpoint",
+        commands=[
+            wait_for_url(EMBED_PORT, "/health"),
+            StringCommand(
+                "curl -sf -X POST",
+                QuoteString(f"http://127.0.0.1:{EMBED_PORT}/v1/embeddings"),
+                "-H",
+                QuoteString("Content-Type: application/json"),
+                "-d",
+                QuoteString(
+                    json.dumps({"model": MEMORY_EMBEDDING_MODEL, "input": ["warmup"]})
+                ),
+                "| python3 -c",
+                QuoteString(
+                    "import json,sys; d=json.load(sys.stdin); "
+                    'assert d["data"][0]["index"] == 0 and '
+                    f'len(d["data"][0]["embedding"]) == {MEMORY_EMBEDDING_DIMENSIONS}'
+                ),
+            ),
+        ],
+    )
 
 systemd.service(
     name="Enable and start ZeroClaw",

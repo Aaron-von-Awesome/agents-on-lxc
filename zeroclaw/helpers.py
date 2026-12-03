@@ -1,5 +1,6 @@
 import json
 from hashlib import sha256
+from urllib.parse import urlsplit
 
 from pyinfra.api import QuoteString, StringCommand
 
@@ -10,6 +11,38 @@ _PROVIDER_TABLE = f"providers.models.{PROVIDER}"
 # Outside hidden ~/.zeroclaw: the Docker snap cannot mount hidden folders in $HOME for the sandbox.
 def workspace_path(s) -> str:
     return f"/home/{s.SSH_USER}/zeroclaw-workspace"
+
+
+def embedder_dir(ssh_user: str) -> str:
+    return f"/home/{ssh_user}/.local/share/zeroclaw-embedder"
+
+
+def embedder_port(s) -> int | None:
+    # None unless memory.embedding_provider points at a loopback server this deploy runs.
+    url = urlsplit(s.MEMORY_EMBEDDING_PROVIDER.removeprefix("custom:"))
+    if url.hostname not in ("127.0.0.1", "localhost"):
+        return None
+    if url.port is None:
+        raise ValueError("MEMORY_EMBEDDING_PROVIDER needs an explicit port")
+    return url.port
+
+
+def embedder_unit_text(s) -> str:
+    d = embedder_dir(s.SSH_USER)
+    return f"""\
+[Unit]
+Description=Embedding server for ZeroClaw memory (fastembed/ONNX)
+
+[Service]
+WorkingDirectory={d}
+Environment="EMBED_MODEL={s.MEMORY_EMBEDDING_MODEL}"
+Environment="FASTEMBED_CACHE_PATH={d}/models"
+ExecStart={d}/.venv/bin/uvicorn server:app --host 127.0.0.1 --port {embedder_port(s)}
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+"""
 
 
 def _settings(s) -> list[tuple[str, object]]:
@@ -51,6 +84,11 @@ def _settings(s) -> list[tuple[str, object]]:
         ("memory.purge_after_days", s.MEMORY_PURGE_AFTER_DAYS),
         ("memory.search_mode", s.MEMORY_SEARCH_MODE),
         ("memory.embedding_provider", s.MEMORY_EMBEDDING_PROVIDER),
+        ("memory.embedding_model", s.MEMORY_EMBEDDING_MODEL),
+        ("memory.embedding_dimensions", s.MEMORY_EMBEDDING_DIMENSIONS),
+        ("memory.embedding_query_prefix", s.MEMORY_EMBEDDING_QUERY_PREFIX),
+        ("memory.min_relevance_score", s.MEMORY_MIN_RELEVANCE_SCORE),
+        ("memory.auto_reindex_on_identity_change", s.MEMORY_AUTO_REINDEX),
         ("memory.snapshot_enabled", s.MEMORY_SNAPSHOT),
         ("memory.snapshot_on_hygiene", s.MEMORY_SNAPSHOT_ON_HYGIENE),
         ("memory.consolidation_extract_facts", s.MEMORY_EXTRACT_FACTS),
