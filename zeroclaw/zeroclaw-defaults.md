@@ -135,7 +135,6 @@ Config paths come from `crates/zeroclaw-config/src/schema.rs` (`#[prefix]` attri
 | `MEMORY_EMBEDDING_PROVIDER` | `"custom:http://127.0.0.1:8081"` | `memory.embedding_provider` | Local fastembed sidecar. The deploy installs it only when this points at `127.0.0.1` or `localhost` with an explicit port, and serves it on that port. Any other value (`"none"`, a remote URL) skips the sidecar |
 | `MEMORY_EMBEDDING_MODEL` | `"BAAI/bge-small-en-v1.5"` | `memory.embedding_model` | Also passed to the sidecar as `EMBED_MODEL`; it rejects any other model name. Must be a fastembed model |
 | `MEMORY_EMBEDDING_DIMENSIONS` | `384` | `memory.embedding_dimensions` | bge-small-en-v1.5 output size. The deploy's prewarm and endpoint check assert it |
-| `MEMORY_EMBEDDING_QUERY_PREFIX` | `"Represent this sentence for searching relevant passages: "` | `memory.embedding_query_prefix` | bge query instruction; ZeroClaw prepends it to recall queries only, never to stored text |
 | `MEMORY_MIN_RELEVANCE_SCORE` | `0.4` | `memory.min_relevance_score` | Recall score floor, effectively a cosine floor (hybrid scoring renormalizes weights; the top keyword hit always scores 1.0). ZeroClaw's default, unmeasured against bge scores — tune from `memory_recall`'s score fields once memories exist |
 | `MEMORY_AUTO_REINDEX` | `True` | `memory.auto_reindex_on_identity_change` | Re-embeds memories when the embedding identity changes |
 | `MEMORY_SNAPSHOT` | `True` | `memory.snapshot_enabled` | **Turned on** (default off). Exports core memories to `MEMORY_SNAPSHOT.md` |
@@ -193,8 +192,8 @@ New lines for `_settings(s)` in `zeroclaw/helpers.py`:
 
 # Implemented
 
-`zeroclaw/defaults.py` now sets every value above explicitly (45 `config set`
-rows, `zeroclaw/helpers.py::_settings`). Deviations from this proposal:
+`zeroclaw/defaults.py` now sets every value above explicitly (every
+`config set` row in `zeroclaw/helpers.py::_settings`). Deviations from this proposal:
 
 - Sandbox: `risk_profiles.main.sandbox_enabled = true`,
   `risk_profiles.main.sandbox_backend = "docker"`. `SandboxConfig`

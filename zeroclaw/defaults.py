@@ -71,7 +71,6 @@ MEMORY_SEARCH_MODE = "hybrid"
 MEMORY_EMBEDDING_PROVIDER = "custom:http://127.0.0.1:8081"
 MEMORY_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 MEMORY_EMBEDDING_DIMENSIONS = 384
-MEMORY_EMBEDDING_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 # shortcut: ZeroClaw's default, unmeasured against bge scores; it is effectively a cosine
 # floor (hybrid_merge renormalizes weights, and the top keyword hit always scores 1.0).
 # Tune from memory_recall's score fields once real memories exist.

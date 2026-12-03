@@ -99,7 +99,6 @@ def test_config_toml_round_trips():
         "embedding_provider": "custom:http://127.0.0.1:8081",
         "embedding_model": "BAAI/bge-small-en-v1.5",
         "embedding_dimensions": 384,
-        "embedding_query_prefix": "Represent this sentence for searching relevant passages: ",
         "min_relevance_score": 0.4,
         "auto_reindex_on_identity_change": True,
         "snapshot_enabled": True,

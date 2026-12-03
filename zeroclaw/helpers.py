@@ -86,7 +86,6 @@ def _settings(s) -> list[tuple[str, object]]:
         ("memory.embedding_provider", s.MEMORY_EMBEDDING_PROVIDER),
         ("memory.embedding_model", s.MEMORY_EMBEDDING_MODEL),
         ("memory.embedding_dimensions", s.MEMORY_EMBEDDING_DIMENSIONS),
-        ("memory.embedding_query_prefix", s.MEMORY_EMBEDDING_QUERY_PREFIX),
         ("memory.min_relevance_score", s.MEMORY_MIN_RELEVANCE_SCORE),
         ("memory.auto_reindex_on_identity_change", s.MEMORY_AUTO_REINDEX),
         ("memory.snapshot_enabled", s.MEMORY_SNAPSHOT),
