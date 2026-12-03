@@ -100,6 +100,19 @@ def in_container(script: str) -> StringCommand:
 
 wait_for_cloud_init("Wait for cloud-init")
 
+# Fail fast with the README's symptom name when the host firewall eats container traffic.
+server.shell(
+    name="Check container internet",
+    commands=[
+        StringCommand(
+            in_container(
+                "curl -sf --max-time 8 https://api.snapcraft.io -o /dev/null"
+                ' || { echo "container has no internet; see README: Container can\'t reach the internet" >&2; exit 1; }'
+            )
+        )
+    ],
+)
+
 # Restart only when the upgrade installs something, so a re-run does not bounce the dashboard.
 server.shell(
     name="Upgrade packages, restart if any changed",
