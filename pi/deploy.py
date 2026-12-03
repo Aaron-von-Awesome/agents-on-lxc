@@ -9,15 +9,12 @@ from pyinfra.facts.server import Command
 from pyinfra.operations import files, server
 
 import settings
-from helpers import chat_test_wanted, read_api_key
+from helpers import chat_test_wanted, read_api_key, refuse_diff
 
 # Checked before the settings imports below: other variants have no PI_INSTALL_URL.
 if settings.AGENT != "pi":
     raise RuntimeError("pi/deploy.py needs AGENT_VARIANT=pi/<name>")
-if host.state.config.DIFF:
-    raise RuntimeError(
-        "--diff would print the API key file contents; re-run without --diff"
-    )
+refuse_diff(host.state.config.DIFF)
 
 from pi.helpers import models_json, settings_json
 from settings import (

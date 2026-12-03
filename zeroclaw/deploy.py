@@ -14,16 +14,14 @@ from helpers import (
     chat_test_wanted,
     enable_linger,
     read_api_key,
+    refuse_diff,
     wait_for_url,
 )
 
 # Checked before the settings imports below: a hermes variant has no ZEROCLAW_INSTALL_URL.
 if settings.AGENT != "zeroclaw":
     raise RuntimeError("zeroclaw/deploy.py needs AGENT_VARIANT=zeroclaw/<name>")
-if host.state.config.DIFF:
-    raise RuntimeError(
-        "--diff would print the API key file contents; re-run without --diff"
-    )
+refuse_diff(host.state.config.DIFF)
 
 from settings import (
     BASE_URL,

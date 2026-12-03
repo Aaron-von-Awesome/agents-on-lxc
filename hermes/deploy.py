@@ -12,16 +12,14 @@ from helpers import (
     chat_test_wanted,
     enable_linger,
     read_api_key,
+    refuse_diff,
     wait_for_url,
 )
 
 # Checked before the settings imports below: a zeroclaw variant has no CLAUDE_CODE.
 if settings.AGENT != "hermes":
     raise RuntimeError("hermes/deploy.py needs AGENT_VARIANT=hermes/<name>")
-if host.state.config.DIFF:
-    raise RuntimeError(
-        "--diff would print the API key file contents; re-run without --diff"
-    )
+refuse_diff(host.state.config.DIFF)
 
 from hermes.helpers import (
     config_settings,

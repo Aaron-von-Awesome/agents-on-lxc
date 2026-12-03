@@ -56,6 +56,14 @@ def flag_is_true(value: object) -> bool:
     return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
+def refuse_diff(diff: bool) -> None:
+    # --diff would print the API key file contents.
+    if diff:
+        raise RuntimeError(
+            "--diff would print the API key file contents; re-run without --diff"
+        )
+
+
 def wait_for_url(port: int, path: str) -> StringCommand:
     # 100 tries x 3s: the dashboard can take a while to answer after a restart.
     return StringCommand(

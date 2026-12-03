@@ -159,6 +159,12 @@ def test_flag_is_false(value):
     assert not helpers.flag_is_true(value)
 
 
+def test_refuse_diff():
+    helpers.refuse_diff(False)
+    with pytest.raises(RuntimeError, match="re-run without"):
+        helpers.refuse_diff(True)
+
+
 def test_config_settings_order_and_encoding():
     s = hermes_helpers.config_settings()
     assert [k for k, _ in s[:2]] == ["model.provider", "model.base_url"]
