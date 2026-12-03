@@ -91,7 +91,7 @@ lxc exec <container> -- networkctl reconfigure eth0
 ```
 
 Unlike the iptables rules below, these persist across reboots (ufw stores
-them in `/etc/ufw/user.rules`). Verify: `lxc list` shows a `10.136.2.x` IP
+them in `/etc/ufw/user.rules`). Verify: `lxc list` shows an IPv4 address on `lxdbr0`
 and `curl -sI --max-time 8 https://api.snapcraft.io` answers from inside
 the container.
 
