@@ -54,6 +54,7 @@ AGENT_VARIANT=pi/pious-agenticus uv run pyinfra inventory.py pi/deploy.py
 - Interrupted old-protocol deploys leave a `.deploy-settings` stamp claiming settings that were never applied; delete `~/.zeroclaw/.deploy-settings` once to force a clean re-apply.
 - Pair a browser: `zeroclaw gateway get-paircode` in the container. Never set `require_pairing = false`.
 - Logs: `journalctl --user -u zeroclaw`.
+- Memory vectors come from `zeroclaw-embedder.service` (fastembed, model from `MEMORY_EMBEDDING_MODEL`) on the loopback port in `MEMORY_EMBEDDING_PROVIDER`; the model is cached in `~/.local/share/zeroclaw-embedder/models`. Check it: `systemctl --user status zeroclaw-embedder` and `curl -s 127.0.0.1:<port>/health` (the port in `MEMORY_EMBEDDING_PROVIDER`, 8081 by default). If it was down, ZeroClaw saved rows without vectors and searched by keyword only; `zeroclaw memory reindex` fills the missing vectors.
 - A container previously deployed as Hermes on the same `DASHBOARD_PORT` still has `hermes-dashboard` holding the port; run `lxc delete --force <container>` before the first ZeroClaw deploy.
 
 ## Pi
@@ -62,6 +63,39 @@ AGENT_VARIANT=pi/pious-agenticus uv run pyinfra inventory.py pi/deploy.py
 - Node comes from the `node` snap (`NODE_SNAP_CHANNEL`, default `26/stable`). The tool test runs `pi -p --no-session` asking for `uname -a`.
 
 ## Container can't reach the internet
+
+Two host firewalls eat LXC traffic, with different signatures: **ufw** leaves
+the container with **no lease at all** (stage 1 dies at DNS); Docker's
+`DOCKER-USER` chain leaves an **IP present but connections timing out**
+(stage 2). Check `lxc list` first to see which.
+
+### ufw: no lease at all
+
+Stage 1's snap install dies at DNS:
+
+    --> Starting operation: Install Helix snap
+    [@local] error: cannot install "helix": Post "https://api.snapcraft.io/v2/snaps/refresh": dial tcp: lookup api.snapcraft.io on 127.0.0.53:53: server misbehaving
+
+ufw's default INPUT policy drops the DHCP/DNS traffic to LXD's dnsmasq on
+`lxdbr0`, and its FORWARD policy drops the container's routed traffic. Run
+these on the host — bridge-specific on purpose, no global
+`DEFAULT_FORWARD_POLICY` change:
+
+```bash
+sudo ufw allow in on lxdbr0 to any port 67 proto udp comment 'LXD DHCP'
+sudo ufw allow in on lxdbr0 to any port 53 comment 'LXD DNS'
+sudo ufw route allow in on lxdbr0 comment 'LXD containers outbound'
+sudo ufw route allow out on lxdbr0 comment 'LXD return traffic'
+sudo ufw reload
+lxc exec <container> -- networkctl reconfigure eth0
+```
+
+Unlike the iptables rules below, these persist across reboots (ufw stores
+them in `/etc/ufw/user.rules`). Verify: `lxc list` shows a `10.136.2.x` IP
+and `curl -sI --max-time 8 https://api.snapcraft.io` answers from inside
+the container.
+
+### Docker: IP present, connections time out
 
 If the LXC cannot connect to the internet, stage 2 fails like this:
 
